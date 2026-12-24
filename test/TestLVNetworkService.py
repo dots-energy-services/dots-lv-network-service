@@ -204,6 +204,23 @@ class Test(unittest.TestCase):
         self.assertTrue(all(val > 0 for val in service.congestion_signal[:2]))
         self.assertTrue(all(val == 0.0 for val in service.congestion_signal[2:]))
 
+    def test_when_prognosis_is_empty_congestion_signal_is_empty(self):
+        # Arrange
+        test_path = str(Path(__file__).parent / "test.esdl")
+        service, energy_system = self.int_service_and_get_energy_system(test_path)
+    
+        params = {}
+        econnections = [asset for asset in energy_system.eAllContents() if isinstance(asset, EConnection)]
+        for econnection in econnections:
+            params[f"EConnection/prognosis_aggregated_active_power/{econnection.id}"] = json.dumps([])
+            params[f"EConnection/prognosis_aggregated_reactive_power/{econnection.id}"] = json.dumps([])
+    
+        # Execute
+        ret_val = service.determine_congestion(params, datetime(2024, 1, 1), TimeStepInformation(1, 2), "test-id",
+                                                 energy_system)
+    
+        self.assertEqual(len(service.congestion_signal), 0)
+
 
 
 if __name__ == '__main__':

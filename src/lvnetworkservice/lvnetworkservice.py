@@ -128,11 +128,11 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
             SubscriptionDescription(esdl_type="EConnection", 
                                     input_name="prognosis_aggregated_active_power", 
                                     input_unit="W", 
-                                    input_type=h.HelicsDataType.JSON),
+                                    input_type=h.HelicsDataType.STRING),
             SubscriptionDescription(esdl_type="EConnection", 
                                     input_name="prognosis_aggregated_reactive_power", 
                                     input_unit="VAr", 
-                                    input_type=h.HelicsDataType.JSON),
+                                    input_type=h.HelicsDataType.STRING),
         ]
 
         determine_congestion_information = HelicsCalculationInformation(

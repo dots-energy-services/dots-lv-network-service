@@ -148,7 +148,7 @@ class Test(unittest.TestCase):
                 self.assertAlmostEqual(data_point.value, data_points_expected_values[data_point.output_name], delta=1e-1)
 
 
-    def test_congestion_signal_is_determined_correctly(self):
+    def test_redispatch_signal_is_determined_correctly(self):
         # Arrange
         test_path = str(Path(__file__).parent / "test.esdl")
         service, energy_system = self.int_service_and_get_energy_system(test_path)
@@ -160,13 +160,14 @@ class Test(unittest.TestCase):
             params[f"EConnection/predicted_aggregated_reactive_power/{econnection.id}"] = [0, 0, 0]
 
         # Execute
-        ret_val = service.determine_congestion(params, datetime(2024, 1, 1), TimeStepInformation(1, 2), "test-id",
+        ret_val = service.determine_redispatch(params, datetime(2024, 1, 1), TimeStepInformation(1, 2), "test-id",
                                                  energy_system)
 
-        self.assertNotEqual(service.congestion_signal, 0)
+        self.assertEqual(len(service.redispatch_signal), 4)
+        self.assertTrue(all(val > 0 for val in service.redispatch_signal))
 
     
-    def test_when_congestion_managment_inactive_signal_is_zero(self):
+    def test_when_redispatch_inactive_signal_is_zero(self):
         # Arrange
         test_path = str(Path(__file__).parent / "test_congestion_inactive.esdl")
         service, energy_system = self.int_service_and_get_energy_system(test_path)
@@ -178,10 +179,10 @@ class Test(unittest.TestCase):
             params[f"EConnection/predicted_aggregated_reactive_power/{econnection.id}"] = [0, 0, 0]
 
         # Execute
-        ret_val = service.determine_congestion(params, datetime(2024, 1, 1), TimeStepInformation(1, 2), "test-id",
+        ret_val = service.determine_redispatch(params, datetime(2024, 1, 1), TimeStepInformation(1, 2), "test-id",
                                                  energy_system)
 
-        self.assertEqual(service.congestion_signal, 0)
+        self.assertTrue(all(val == 0.0 for val in service.redispatch_signal))
 
 
 

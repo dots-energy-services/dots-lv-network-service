@@ -72,10 +72,10 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
         self.all_line_names : List[str] = []
         self.all_transformer_names : List[str] = []
         self.dss_file_name = "main.dss"
-        self.congestion_signal = 0.0
+        self.redispatch_signal = 0.0
         
-        self.determine_congestion_period_seconds = 900
-        determine_congestion_inputs = [
+        self.determine_redispatch_period_seconds = 900
+        determine_redispatch_inputs = [
         
             SubscriptionDescription(esdl_type="EConnection", 
                                     input_name="predicted_aggregated_active_power", 
@@ -87,39 +87,39 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
                                     input_type=h.HelicsDataType.VECTOR),
         ]
         
-        determine_congestion_information = HelicsCalculationInformation(
+        determine_redispatch_information = HelicsCalculationInformation(
             time_period_in_seconds=900,
             offset=0, 
             uninterruptible=False, 
             wait_for_current_time_update=False, 
             terminate_on_error=True, 
-            calculation_name="determine_congestion", 
-            inputs=determine_congestion_inputs, 
+            calculation_name="determine_redispatch", 
+            inputs=determine_redispatch_inputs, 
             outputs=[], 
-            calculation_function=self.determine_congestion
+            calculation_function=self.determine_redispatch
         )
-        self.add_calculation(determine_congestion_information)
+        self.add_calculation(determine_redispatch_information)
 
-        determine_congestion_outputs = [
+        send_redispatch_signal_outputs = [
             PublicationDescription(global_flag=True, 
                                     esdl_type="EnergySystem",
-                                    output_name="congestion_signal",
+                                    output_name="redispatch_signal",
                                     output_unit="KW", 
-                                    data_type=h.HelicsDataType.DOUBLE),
+                                    data_type=h.HelicsDataType.VECTOR),
         ]
 
-        send_congestion_signal = HelicsCalculationInformation(
+        send_redispatch_signal = HelicsCalculationInformation(
             time_period_in_seconds=900,
             offset=0, 
             uninterruptible=False, 
             wait_for_current_time_update=False, 
             terminate_on_error=True, 
-            calculation_name="send_congestion_signal", 
+            calculation_name="send_redispatch_signal", 
             inputs=[], 
-            outputs=determine_congestion_outputs, 
-            calculation_function=self.send_congestion_signal
+            outputs=send_redispatch_signal_outputs, 
+            calculation_function=self.send_redispatch_signal
         )
-        self.add_calculation(send_congestion_signal)
+        self.add_calculation(send_redispatch_signal)
 
     def get_assets_of_type(self, assets : List[esdl.Asset], type):
         return [a for a in assets if isinstance(a, type)]
@@ -185,7 +185,6 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
             if "mv_cable" in a.name.lower():
                 for port in a.port:
                     if isinstance(port, esdl.InPort):
-                        LOGGER.info(a.name)
                         bus_from = port.connectedTo[0].energyasset
                     else:
                         bus_to = port.connectedTo[0].energyasset
@@ -335,7 +334,7 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
                 # van 10 kv naar 0.4 kv basen
                 phase = i + 1
                 lines.append(
-                    f'New Load.{name}_Ph{phase} Bus1={name}.{phase}.4 Phases=1 Conn=wye Model=1 kV=0.23 kW=1 kvar=0.0 \n')
+                    f'New Load.{name}_Ph{phase} Bus1={name}.{phase}.4 Phases=1 Conn=wye Model=1 kV=0.23 kW=0.5 kvar=0.0 \n')
                 self.ems_list[e_connection.id].append(f"Load.{name}_Ph{phase}")
 
     def generate_trafos(self, assets : List[esdl.Asset], lines_to_write : List[str]) -> DssCircuitProperties:
@@ -401,7 +400,6 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
 
         LOGGER.debug('OpenDSS add loads to network')
 
-        LOGGER.info(self.ems_list)
         self.dss_engine.ActiveCircuit.SetActiveElement(f"{self.ems_list[list(self.ems_list.keys())[0]][0]}")
         property_mapping : dict [str, int] = {
             "kW" : 0,
@@ -511,26 +509,27 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
             self.influx_connector.set_time_step_data_point(esdl_id, f"{name}_limit", simulation_time,
                                                           power_flow_result.transformer_power_lim[d])
 
-    def determine_congestion(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
+    def determine_redispatch(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
 
-        self.congestion_signal = 0.0
+        self.redispatch_signal = [0.0 for _ in range(4)]
 
         if self.congestion_management_active:
             results = self.execute_load_flow_and_return_results(param_dict, 'EConnection/predicted_aggregated_active_power', 'EConnection/predicted_aggregated_reactive_power')
-            congestion_active = any(limit < loading for limit, loading in zip(results.transformer_power_lim, results.transformer_power))
+            redispatch_required = any(limit < loading for limit, loading in zip(results.transformer_power_lim, results.transformer_power))
 
-            if congestion_active:
+            if redispatch_required:
                 power_factor = 0.95
-                self.congestion_signal = (0.9 * results.transformer_power_lim[0] * power_factor) / len(self.ems_list)
-                LOGGER.debug(f"Congestion Signal: {self.congestion_signal}")
+                redispatch_signal = (0.9 * results.transformer_power_lim[0] * power_factor) / len(self.ems_list)
+                self.redispatch_signal = [redispatch_signal for _ in range(4)]
+                LOGGER.debug(f"Congestion Signal: {self.redispatch_signal}")
 
-        self.influx_connector.set_time_step_data_point(esdl_id, "congestion_signal", simulation_time, self.congestion_signal)
+        self.influx_connector.set_time_step_data_point(esdl_id, "congestion_signal", simulation_time, self.redispatch_signal)
 
 
-    def send_congestion_signal(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
+    def send_redispatch_signal(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
         ret_val = {}
-        LOGGER.debug(f"Sending congestion Signal: {self.congestion_signal}")
-        ret_val['congestion_signal'] = self.congestion_signal
+        LOGGER.debug(f"Sending congestion Signal: {self.redispatch_signal}")
+        ret_val['congestion_signal'] = self.redispatch_signal
         return ret_val
 
 if __name__ == "__main__":

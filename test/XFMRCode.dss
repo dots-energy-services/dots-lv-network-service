@@ -242,7 +242,7 @@ New   XFMRCode.10750_9750_400_630_5  Phases=3  Windings=2
 ~ wdg=1  kV =10.25   kVA=630.0 conn=delta
 ~ wdg=2  kV =0.4   kVA=630.0 conn=wye
 ~ %Loadloss=1.0317460317460316 %Noloadloss=0.09523809523809523
-New   XFMRCode.10750_10000_398_300_4  Phases=3  Windings=2
+New   XFMRCode.9500_380_V_315_kVA_IEO  Phases=3  Windings=2
 ~ wdg=1  kV =10.5   kVA=300.0 conn=delta
 ~ wdg=2  kV =0.398   kVA=300.0 conn=wye
 ~ %Loadloss=1.3 %Noloadloss=0.12

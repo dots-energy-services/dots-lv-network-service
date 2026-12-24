@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from datetime import datetime
+import json
 from pathlib import Path
 import threading
 import time
@@ -72,7 +73,8 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
         self.all_line_names : List[str] = []
         self.all_transformer_names : List[str] = []
         self.dss_file_name = "main.dss"
-        self.redispatch_signal = 0.0
+        self.redispatch_signal = []
+        self.congestion_signal = []
         
         self.determine_redispatch_period_seconds = 900
         determine_redispatch_inputs = [
@@ -120,6 +122,51 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
             calculation_function=self.send_redispatch_signal
         )
         self.add_calculation(send_redispatch_signal)
+
+        determine_congestion_inputs = [
+
+            SubscriptionDescription(esdl_type="EConnection", 
+                                    input_name="prognosis_aggregated_active_power", 
+                                    input_unit="W", 
+                                    input_type=h.HelicsDataType.JSON),
+            SubscriptionDescription(esdl_type="EConnection", 
+                                    input_name="prognosis_aggregated_reactive_power", 
+                                    input_unit="VAr", 
+                                    input_type=h.HelicsDataType.JSON),
+        ]
+
+        determine_congestion_information = HelicsCalculationInformation(
+            time_period_in_seconds=900,
+            offset=0, 
+            uninterruptible=False, 
+            wait_for_current_time_update=False, 
+            terminate_on_error=True, 
+            calculation_name="determine_congestion", 
+            inputs=determine_congestion_inputs, 
+            outputs=[], 
+            calculation_function=self.determine_congestion
+        )
+        self.add_calculation(determine_congestion_information)
+        
+        send_congestion_signal_outputs = [
+            PublicationDescription(global_flag=True, 
+                                    esdl_type="EnergySystem",
+                                    output_name="congestion_signal",
+                                    output_unit="KW", 
+                                    data_type=h.HelicsDataType.VECTOR),
+        ]
+        send_congestion_signal_information = HelicsCalculationInformation(
+            time_period_in_seconds=900,
+            offset=0, 
+            uninterruptible=False, 
+            wait_for_current_time_update=False, 
+            terminate_on_error=True, 
+            calculation_name="send_congestion_signal", 
+            inputs=[], 
+            outputs=send_congestion_signal_outputs, 
+            calculation_function=self.send_congestion_signal
+        )
+        self.add_calculation(send_congestion_signal_information)
 
     def get_assets_of_type(self, assets : List[esdl.Asset], type):
         return [a for a in assets if isinstance(a, type)]
@@ -521,15 +568,49 @@ class CalculationServiceLVNetwork(HelicsSimulationExecutor):
                 power_factor = 0.95
                 redispatch_signal = (0.9 * results.transformer_power_lim[0] * power_factor) / len(self.ems_list)
                 self.redispatch_signal = [redispatch_signal for _ in range(4)]
-                LOGGER.debug(f"Congestion Signal: {self.redispatch_signal}")
-
-        self.influx_connector.set_time_step_data_point(esdl_id, "congestion_signal", simulation_time, self.redispatch_signal)
+                LOGGER.debug(f"Redispatch Signal: {self.redispatch_signal}")
 
 
     def send_redispatch_signal(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
         ret_val = {}
-        LOGGER.debug(f"Sending congestion Signal: {self.redispatch_signal}")
+        LOGGER.debug(f"Sending redispatch Signal: {self.redispatch_signal}")
         ret_val['congestion_signal'] = self.redispatch_signal
+        return ret_val
+
+
+    def determine_congestion(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
+
+        self.congestion_signal = []
+
+        if self.congestion_management_active:
+
+            input_dict : dict[str, list[list[float]]] = {}
+            last_key = ''
+            for key, value in param_dict.items():
+                full_prog = json.loads(value)
+                input_dict[key] = full_prog
+                last_key = key
+
+            for index in range(len(input_dict[last_key])):
+                loadflow_param_dict = {key : input_dict[key][index] for key in input_dict.keys()}
+
+                results = self.execute_load_flow_and_return_results(loadflow_param_dict, 'EConnection/prognosis_aggregated_active_power', 'EConnection/prognosis_aggregated_reactive_power')
+                congestion_detected_in_step = any(limit < loading for limit, loading in zip(results.transformer_power_lim, results.transformer_power))
+
+                if congestion_detected_in_step:
+                    power_factor = 0.95
+                    congestion_signal = (0.9 * results.transformer_power_lim[0] * power_factor) / len(self.ems_list)
+                    self.congestion_signal.append(congestion_signal)
+                else:
+                    self.congestion_signal.append(0.0)
+
+        LOGGER.debug(f"Congestion Signal: {self.redispatch_signal}")
+
+
+    def send_congestion_signal(self, param_dict : dict, simulation_time : datetime, time_step_number : TimeStepInformation, esdl_id : EsdlId, energy_system : EnergySystem):
+        ret_val = {}
+        LOGGER.debug(f"Sending congestion Signal: {self.congestion_signal}")
+        ret_val['congestion_signal'] = self.congestion_signal
         return ret_val
 
 if __name__ == "__main__":

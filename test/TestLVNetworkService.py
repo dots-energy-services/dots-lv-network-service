@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 import os
 import unittest
 
@@ -183,6 +184,25 @@ class Test(unittest.TestCase):
                                                  energy_system)
 
         self.assertTrue(all(val == 0.0 for val in service.redispatch_signal))
+
+    def test_congestion_signal_is_determined_correctly(self):
+        # Arrange
+        test_path = str(Path(__file__).parent / "test.esdl")
+        service, energy_system = self.int_service_and_get_energy_system(test_path)
+    
+        params = {}
+        econnections = [asset for asset in energy_system.eAllContents() if isinstance(asset, EConnection)]
+        for econnection in econnections:
+            params[f"EConnection/prognosis_aggregated_active_power/{econnection.id}"] = json.dumps([[100000, 100000, 100000], [110000, 110000, 110000], [1.0, 1.0, 1.0]])
+            params[f"EConnection/prognosis_aggregated_reactive_power/{econnection.id}"] = json.dumps([[0, 0, 0], [0, 0, 0], [0, 0, 0]])
+    
+        # Execute
+        ret_val = service.determine_congestion(params, datetime(2024, 1, 1), TimeStepInformation(1, 2), "test-id",
+                                                 energy_system)
+    
+        self.assertEqual(len(service.congestion_signal), 3)
+        self.assertTrue(all(val > 0 for val in service.congestion_signal[:2]))
+        self.assertTrue(all(val == 0.0 for val in service.congestion_signal[2:]))
 
 
 
